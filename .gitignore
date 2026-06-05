@@ -1,2 +1,16 @@
 .env
 __pycache__/
+info.md
+.env
+__pycache__/
+open-data/
+.venv/
+data/db/
+data/features/
+data/models/
+*.parquet
+*.duckdb
+*.joblib
+*.pyc
+.jupyter/
+.ipynb_checkpoints/

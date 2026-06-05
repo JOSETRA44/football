@@ -1,14 +1,7 @@
+# Best Practices
+
 ⚽
-API 3.0
-Ask or search…
-Ctrl
-k
-Odds
-Core
-Football API
 API 2 (Deprecated)
-Widgets
-Contact
 
 Football API 3.0
 
@@ -30,10 +23,8 @@ Authentication
 👶
 Making your first request
 🔧
-Best practices
+# Best Practices
 ✨ Sportmonks AI Docs
-API Quick Nav
-API Coach
 
 Changelog
 📄
@@ -86,31 +77,24 @@ Definition of Common Football Terms
 Endpoint vs Entity
 
 FAQ
-API 3.0
-Odds
 Integration
 Sportmonks
 
-Quicklinks
 Postman
 ID Finder
 Sportmonks
 MySportmonks
 Football widgets
 Plans and Pricing
-Developer FAQ
-API FAQ
 
-Powered by GitBook
 On this page
-Initial data load & syncing strategy
-Reducing includes and response data
-Avoiding request timeouts
-CORS (Cross-Origin Resource Sharing)
-Rate Limiting
-Optimised querying & filtering
-Master the tools: Request options deep dive
-Was this helpful?
+## Initial data load & syncing strategy
+## Reducing includes and response data
+## Avoiding request timeouts
+## CORS (Cross-Origin Resource Sharing)
+## Rate Limiting
+## Optimised querying & filtering
+## Master the tools: Request options deep dive
 
 
 
@@ -119,17 +103,18 @@ Was this helpful?
 
 
 
-Copy
 
 Welcome
 🔧
-Best practices
+# Best Practices
 Our API provides well-structured responses with strictly typed entities, such as statistics and lineups. This page provides best practices for using our data effectively in sports applications.
 
-Initial data load & syncing strategy
+## Initial data load & syncing strategy
 Most of our endpoints support pagination, so you’ll often need multiple requests to retrieve full datasets. To streamline this, we provide features and patterns designed for scalability and consistency.
 
-Bulk fetch with filters=populate
+
+### Bulk Fetch with `filters=populate`
+
 
 Use filters=populate on endpoints to disable all includes. This ensures the response payload is minimal (no extra nested data) and enables a page size of 1000 records, reducing the total number of pages.
 
@@ -137,7 +122,9 @@ Because includes are disabled, you'll fetch only the base entity fields (no heav
 
 Pro tip: For your initial sync, use filters=populate to bootstrap your dataset quickly and with fewer API calls.
 
-Incremental sync with idAfter
+
+### Incremental Sync with `idAfter`
+
 
 Once your initial dataset is established, keep your database up to date using the idAfter filter:
 
@@ -147,14 +134,15 @@ Combine this with filters=populate to keep responses lightweight.
 
 This strategy ensures you're only pulling new entries, not re-fetching old ones.
 
-Developer notes & examples
+
+### Developer Notes and Examples
+
 
 Concurrent paging: After fetching page 1 with idAfter & populate, you can fetch pages 2, 3, etc., in parallel (within your rate-limit constraints) to speed up initial sync.
 
 Example (pseudocode for bulk + incremental):
 
 
-Copy
 // Step 1: bulk load all via pages
 for (let page = 1; ; page++) {
   let resp = await fetchEndpoint({
@@ -181,7 +169,9 @@ Edge case (out-of-order IDs): In rare cases, data might arrive with IDs not stri
 
 Empty result handling: If your idAfter call returns no data (empty), don’t panic, it means there’s nothing new. But if you see long streaks with nothing, consider switching to a slower polling or check connectivity.
 
-Pitfalls & tips
+
+### Pitfalls and Tips
+
 
 Watch for rate limits: Bulk + parallel requests can accidentally hit your limits. Always space out your calls or batch smartly.
 
@@ -191,10 +181,12 @@ Combine strategies: Use multiple sync strategies in tandem, initial bulk, increm
 
 Monitoring: Log how many new records you get per sync, and detect decreasing yields (i.e. when little new data is arriving), that may indicate everything is in sync.
 
-Reducing includes and response data
+## Reducing includes and response data
 Our API supports optional includes (nested related entities) to enrich responses. But excessive includes increase payload size, latency, and bandwidth usage. To optimize performance, we strongly recommend caching certain entities on your side so you can avoid requesting includes unnecessarily.
 
-Entities we recommend caching
+
+### Entities Recommended for Caching
+
 
 These are entities that rarely change and are safe to cache:
 
@@ -212,7 +204,9 @@ Cities
 
 By caching these, you can often eliminate half or more of your includes, trimming response size and speeding your requests.
 
-How to use cached entities instead of includes
+
+### Using Cached Entities Instead of Includes
+
 
 At startup or periodically, fetch and store the full lists of the above entities from endpoints like /states, /types, /countries, etc.
 
@@ -226,13 +220,15 @@ Suppose a match entity has a field type_id pointing to a “match type” (e.g. 
 
 During app startup (or daily), call /types and cache all type records (ID → full type object).
 
-When fetching fixtures or matches, omit include=type (or remove it) and rely on your local cache to resolve type_id to the developer_name of the type. 
+When fetching fixtures or matches, omit include=type (or remove it) and rely on your local cache to resolve type_id to the developer_name of the type.
 
 Only if you see a type_id not in your cache, you can fetch /types/{id} once to update your cache.
 
 This avoids bloating every match response with full type objects.
 
-Developer tips & caveats
+
+### Developer Tips and Caveats
+
 
 TTL & refresh strategy: Since these entities change rarely, you can assign a long TTL (e.g. a few hours or a day) and refresh them periodically (cron job, background task).
 
@@ -244,7 +240,9 @@ Monitor cache hit rate: Track how often your cached lookup resolves vs missing. 
 
 Size limits: These entities are generally small (hundreds to a few thousands of records), so caching them in memory or fast stores (Redis, in-app store) is cheap.
 
-Impact & benefits
+
+### Impact and Benefits
+
 
 Reduced bandwidth & latency: Smaller JSON payloads travel over the wire faster.
 
@@ -252,12 +250,14 @@ Lower API load: You reduce work on the server by omitting heavy joins/includes.
 
 Simpler client logic: You have control over which related data you load and when.
 
-Avoiding request timeouts
+## Avoiding request timeouts
 Some endpoints can return very large payloads depending on how many includes you attach and how much live activity is happening at the time. The livescores endpoint is the most variable, during a busy match window, a single enriched request can grow large enough to time out before it completes, even under normal infrastructure conditions.
 
 The sections below explain what drives this and how to structure your requests to avoid it.
 
-Why livescore requests time out
+
+### Why Livescore Requests Time Out
+
 Response size compounds quickly on the livescores endpoint. Each additional include adds data for every active fixture in the response. The two biggest contributors are:
 
 trends.type : starts at a similar size to statistics but grows as each match progresses, since trends accumulate over the course of the game. Including .type on top of this expands the payload further and increases server processing time.
@@ -266,7 +266,9 @@ lineups.details and periods.statistics : both are nested includes that multiply 
 
 Late-minute fixtures are particularly heavy because they have accumulated the most data. When several late-minute fixtures are live at the same time as early-minute ones receiving new events, a single enriched livescores request is at its highest risk of timing out.
 
-Recommendations
+
+### Recommendations
+
 Cache types and states locally
 
 Types and states are mostly static. Fetch them once at startup and store them in your application database or cache. When you resolve a type_id or state_id locally, you can remove .type and states from your includes entirely, which significantly reduces both response size and server load.
@@ -290,7 +292,6 @@ The same principle applies to lineups.details and periods.statistics. Both updat
 Example: splitting livescores from trends
 
 
-Copy
 const apiToken = 'YOUR_API_TOKEN';
 const leagueFilter = 'fixtureLeagues:8';
 
@@ -359,7 +360,7 @@ High , expands every stat object
 
 Always cache types locally and remove .type from includes
 
-CORS (Cross-Origin Resource Sharing)
+## CORS (Cross-Origin Resource Sharing)
 When building client-side (browser) applications that call the Sportmonks API, you may see an error like:
 
 “Request from origin https://your_domain.com has been blocked by CORS policy: No 'Access-Control-Allow-Origin' header is present on the requested resource”
@@ -379,7 +380,9 @@ This setup ensures your token is never exposed in client-side code.
 
 Using such a proxy makes it much harder for malicious actors to access your credentials or misuse your API.
 
-How CORS works in brief
+
+### How CORS Works
+
 The browser adds an Origin header in requests to indicate where the request is coming from.
 
 For certain methods or headers, the browser first sends a preflight OPTIONS request.
@@ -394,7 +397,6 @@ Specifying allowed origins
 Do not use * (wildcard) in Access-Control-Allow-Origin once in production if your API uses credentials (cookies, auth headers). Instead, allow specific origins:
 
 
-Copy
 Access-Control-Allow-Origin: https://my-frontend.com
 Access-Control-Allow-Methods: GET, POST, OPTIONS
 Access-Control-Allow-Headers: Content-Type, Authorization
@@ -405,7 +407,6 @@ Handling preflight (OPTIONS) requests
 For any non-simple request (e.g. custom headers or methods like PUT), the browser first sends an OPTIONS request. Your server (or middleware) needs to correctly answer:
 
 
-Copy
 OPTIONS /api/endpoint HTTP/1.1
 Origin: https://my-frontend.com
 Access-Control-Request-Method: POST
@@ -413,7 +414,6 @@ Access-Control-Request-Headers: Content-Type, Authorization
 Response should include:
 
 
-Copy
 HTTP/1.1 200 OK
 Access-Control-Allow-Origin: https://my-frontend.com
 Access-Control-Allow-Methods: GET, POST, OPTIONS
@@ -422,7 +422,9 @@ Access-Control-Allow-Credentials: true
 Access-Control-Max-Age: 3600
 That tells the browser it is safe to send the actual request.
 
-Common pitfalls & security notes
+
+### Common Pitfalls and Security Notes
+
 Avoid using * for Access-Control-Allow-Origin in production, especially when credentials are involved.
 
 Ensure even error responses include proper CORS headers, if they don’t, the browser may hide error details.
@@ -431,7 +433,7 @@ Regularly audit which origins you allow. As your app evolves, remove unused or o
 
 Remember: CORS is enforced by browsers only. Non-browser clients (e.g. mobile apps, server-to-server) are not restricted by CORS.
 
-Rate Limiting
+## Rate Limiting
 To ensure fair usage and maintain optimal performance for all users, adhere to our rate limiting policies:
 
 Familiarise yourself with our API’s rate limits and throttle your requests to avoid exceeding them. Exceeding limits may lead to temporary restrictions or suspension of access.
@@ -450,23 +452,27 @@ Jitter or latency spikes
 
 Poor predictability under load
 
-By proactively controlling your request velocity, you reduce failed calls and improve stability. Many systems use client-side throttling for exactly this reason. 
+By proactively controlling your request velocity, you reduce failed calls and improve stability. Many systems use client-side throttling for exactly this reason.
 
-Common rate-limiting algorithms
+
+### Common Rate-Limiting Algorithms
+
 
 Choosing the right algorithm affects how smooth your request pattern is. Some standard approaches:
 
-Fixed window: Count requests per fixed time interval (e.g. max 100 per minute). Simple, but bursty at window boundaries. 
+Fixed window: Count requests per fixed time interval (e.g. max 100 per minute). Simple, but bursty at window boundaries.
 
 Sliding window: Keeps a rolling window of time, smoothing out burst edges.
 
-Token bucket: Tokens are refilled at a steady rate; each request “costs” a token. Allows bursts if tokens are available. 
+Token bucket: Tokens are refilled at a steady rate; each request “costs” a token. Allows bursts if tokens are available.
 
-Leaky bucket: Requests queue up and are processed at a constant rate; excess requests “leak” out or are dropped. 
+Leaky bucket: Requests queue up and are processed at a constant rate; excess requests “leak” out or are dropped.
 
 Often a token bucket or sliding window is a good fit for API clients.
 
-Handling 429 and backoff
+
+### Handling 429 and Backoff
+
 
 Even with client-side throttling, you may still hit rate limits (e.g. under concurrency or traffic shifts). Handle 429 responses gracefully:
 
@@ -478,7 +484,9 @@ Cap the maximum backoff delay and eventually give up or notify the user.
 
 After backing off, resume a conservative request rate rather than jumping back to full speed.
 
-Best practices & tips
+
+### Best Practices and Tips
+
 
 Use analytics / monitoring to track how often you hit the rate limit, to tune your client-side throttling thresholds.
 
@@ -490,10 +498,12 @@ Log request metadata (endpoint, timestamp) to help debugging when limits are hit
 
 Use jitter (random small variation) in backoff timing to avoid synchronized retries across many clients.
 
-Optimised querying & filtering
+## Optimised querying & filtering
 You should aim to retrieve just what you need, not entire datasets with lots of unused fields. Using filters and caching intelligently can yield more efficient, faster, and cheaper requests.
 
-Using filters effectively
+
+### Using Filters Effectively
+
 
 Whenever possible, apply server-side filtering over retrieving everything and filtering client-side. This reduces response size and network waste.
 
@@ -505,7 +515,9 @@ Be cautious when using filters around boundary values (dates, times), test edge 
 
 Consider ordering your filters so the “cheapest / most selective” ones run first (i.e. filter by competition before filtering by team, etc.)
 
-Caching query results & lookups
+
+### Caching Query Results and Lookups
+
 
 Because many queries are repetitive or stable over time, you can cache responses or lookup tables to avoid re-fetching the same data.
 
@@ -519,7 +531,9 @@ Set sensible TTLs (time-to-live) depending on how often that data really changes
 
 Invalidate or refresh caches when you know an underlying change occurred (for example, via webhooks or scheduled refreshes).
 
-Example scenario
+
+### Example Scenario
+
 
 Imagine your UI shows standings for a season. Rather than:
 
@@ -537,7 +551,9 @@ For subsequent requests (especially within a short timeframe), call /standings?s
 
 This approach reduces payload size and speeds up responses.
 
-Trade-offs and caveats
+
+### Trade-offs and Caveats
+
 
 Stale cache risk: If the underlying data changes (e.g. a team name update), your cache may serve obsolete data. Mitigate this by TTL, invalidation logic, or periodic refreshes.
 
@@ -547,7 +563,9 @@ Over-caching dynamic endpoints: Avoid caching endpoints with highly volatile dat
 
 Partial includes: Sometimes it’s useful to include only subfields rather than the full object to reduce payload.
 
-Best practices summary
+
+### Best Practices Summary
+
 
 Prioritise server-side filters over client-side filtering
 
@@ -563,7 +581,7 @@ Include invalidation / refresh mechanisms
 
 Monitor cache hit rates and misses to guide tuning
 
-Master the tools: Request options deep dive
+## Master the tools: Request options deep dive
 These best practices rely on mastering one essential skill: using request options effectively. If you haven't already, dive deep into the Request Options documentation to understand:
 
 How to use includes to enrich your responses without making multiple API calls
@@ -578,9 +596,7 @@ By combining these request options with the best practices above, caching strate
 
 Master Request Options →
 
-Previous
 Making your first request
-Next
 ✨ Sportmonks AI Docs
 Last updated 1 month ago
 
