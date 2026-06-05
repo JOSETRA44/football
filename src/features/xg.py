@@ -21,10 +21,10 @@ def compute_xg_per_match() -> pl.DataFrame:
     parquets = list(FEATURES_DIR.glob("events_comp_*.parquet"))
     if not parquets:
         return pl.DataFrame(schema={
-            "match_id": pl.Int64,
-            "team_id": pl.Int64,
-            "xg_total": pl.Float64,
-            "shots_total": pl.Int32,
+            "match_id":        pl.Int32,   # matches EVENTS_SCHEMA
+            "team_id":         pl.Int32,   # matches EVENTS_SCHEMA
+            "xg_total":        pl.Float32,
+            "shots_total":     pl.UInt32,
             "shots_on_target": pl.Int32,
         })
 
@@ -43,11 +43,16 @@ def compute_xg_per_match() -> pl.DataFrame:
 
     return (
         shots
+        .with_columns([
+            pl.col("match_id").cast(pl.Int32),
+            pl.col("team_id").cast(pl.Int32),
+        ])
         .group_by(["match_id", "team_id"])
         .agg([
             pl.col("shot_statsbomb_xg").sum().alias("xg_total"),
             pl.len().alias("shots_total"),
-            (pl.col("shot_outcome").is_in(["Saved", "Goal", "Saved To Post"])).sum().cast(pl.Int32).alias("shots_on_target"),
+            (pl.col("shot_outcome").is_in(["Saved", "Goal", "Saved To Post"]))
+                .sum().cast(pl.Int32).alias("shots_on_target"),
         ])
     )
 
@@ -71,17 +76,24 @@ def attach_xg_to_matches(matches: pl.DataFrame) -> pl.DataFrame:
         ])
 
     xg_home = xg.rename({
-        "team_id": "home_team_id",
-        "xg_total": "xg_home",
-        "shots_total": "shots_home",
+        "team_id":         "home_team_id",
+        "xg_total":        "xg_home",
+        "shots_total":     "shots_home",
         "shots_on_target": "shots_on_target_home",
     })
     xg_away = xg.rename({
-        "team_id": "away_team_id",
-        "xg_total": "xg_away",
-        "shots_total": "shots_away",
+        "team_id":         "away_team_id",
+        "xg_total":        "xg_away",
+        "shots_total":     "shots_away",
         "shots_on_target": "shots_on_target_away",
     })
+
+    # Cast join keys to Int32 to match EVENTS_SCHEMA — prevents silent type coercions
+    matches = matches.with_columns([
+        pl.col("match_id").cast(pl.Int32),
+        pl.col("home_team_id").cast(pl.Int32),
+        pl.col("away_team_id").cast(pl.Int32),
+    ])
 
     return (
         matches
