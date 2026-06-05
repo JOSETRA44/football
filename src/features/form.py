@@ -7,7 +7,7 @@ per-team rolling stats, then re-pivoted back to one row per match.
 
 import polars as pl
 
-from config import FORM_WINDOW, FORM_WINDOW_LONG
+from config import FORM_WINDOW, FORM_WINDOW_LONG, EWMA_ALPHA_SHORT, EWMA_ALPHA_LONG
 
 
 def _result_points(goals_for: pl.Expr, goals_against: pl.Expr) -> pl.Expr:
@@ -75,10 +75,45 @@ def compute_form_features(matches: pl.DataFrame) -> pl.DataFrame:
         )
         result_parts.append(rolled)
 
-    # Merge all window sizes
+    # EWMA features — shift(1) prevents leakage; two alpha scales
+    ewma_cols = (
+        team_view
+        .sort(["team_id", "match_date"])
+        .with_columns([
+            pl.col("pts").shift(1).ewm_mean(alpha=EWMA_ALPHA_SHORT, adjust=False, ignore_nulls=True)
+              .over("team_id").alias("form_ewma_pts_s"),
+            pl.col("gf").shift(1).ewm_mean(alpha=EWMA_ALPHA_SHORT, adjust=False, ignore_nulls=True)
+              .over("team_id").alias("form_ewma_gf_s"),
+            pl.col("ga").shift(1).ewm_mean(alpha=EWMA_ALPHA_SHORT, adjust=False, ignore_nulls=True)
+              .over("team_id").alias("form_ewma_ga_s"),
+            pl.col("xgf").shift(1).ewm_mean(alpha=EWMA_ALPHA_SHORT, adjust=False, ignore_nulls=True)
+              .over("team_id").alias("form_ewma_xgf_s"),
+            pl.col("xga").shift(1).ewm_mean(alpha=EWMA_ALPHA_SHORT, adjust=False, ignore_nulls=True)
+              .over("team_id").alias("form_ewma_xga_s"),
+            pl.col("pts").shift(1).ewm_mean(alpha=EWMA_ALPHA_LONG, adjust=False, ignore_nulls=True)
+              .over("team_id").alias("form_ewma_pts_l"),
+            pl.col("gf").shift(1).ewm_mean(alpha=EWMA_ALPHA_LONG, adjust=False, ignore_nulls=True)
+              .over("team_id").alias("form_ewma_gf_l"),
+            pl.col("ga").shift(1).ewm_mean(alpha=EWMA_ALPHA_LONG, adjust=False, ignore_nulls=True)
+              .over("team_id").alias("form_ewma_ga_l"),
+            pl.col("xgf").shift(1).ewm_mean(alpha=EWMA_ALPHA_LONG, adjust=False, ignore_nulls=True)
+              .over("team_id").alias("form_ewma_xgf_l"),
+            pl.col("xga").shift(1).ewm_mean(alpha=EWMA_ALPHA_LONG, adjust=False, ignore_nulls=True)
+              .over("team_id").alias("form_ewma_xga_l"),
+        ])
+        .select(["match_id", "team_id"] + [
+            "form_ewma_pts_s", "form_ewma_gf_s", "form_ewma_ga_s",
+            "form_ewma_xgf_s", "form_ewma_xga_s",
+            "form_ewma_pts_l", "form_ewma_gf_l", "form_ewma_ga_l",
+            "form_ewma_xgf_l", "form_ewma_xga_l",
+        ])
+    )
+
+    # Merge all window sizes + EWMA
     team_form = result_parts[0]
     for part in result_parts[1:]:
         team_form = team_form.join(part, on=["match_id", "team_id"], how="left")
+    team_form = team_form.join(ewma_cols, on=["match_id", "team_id"], how="left")
 
     # Split back into home/away columns
     form_cols = [c for c in team_form.columns if c.startswith("form_")]

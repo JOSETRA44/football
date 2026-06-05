@@ -21,16 +21,16 @@ def main():
     t0 = time.time()
 
     print("\n[1/4] Loading data...")
-    X_train, y_train, X_val, y_val, feature_cols = load_data()
+    X_train, y_train, X_val, y_val, feature_cols, w_train = load_data()
 
-    print("\n[2/4] Training XGBoost (with isotonic calibration)...")
-    xgb_model = train_xgboost(X_train, y_train)
+    print("\n[2/4] Training XGBoost (with isotonic calibration, time-decay weights)...")
+    xgb_model = train_xgboost(X_train, y_train, sample_weight=w_train)
     save_model(xgb_model, "xgboost", feature_cols)
     xgb_proba = xgb_model.predict_proba(X_val)
     evaluate(y_val, xgb_proba, "XGBoost (calibrated)")
 
-    print("\n[3/4] Training LightGBM (with isotonic calibration)...")
-    lgb_model = train_lightgbm(X_train, y_train)
+    print("\n[3/4] Training LightGBM (with isotonic calibration, time-decay weights)...")
+    lgb_model = train_lightgbm(X_train, y_train, sample_weight=w_train)
     save_model(lgb_model, "lightgbm", feature_cols)
     lgb_proba = lgb_model.predict_proba(X_val)
     evaluate(y_val, lgb_proba, "LightGBM (calibrated)")

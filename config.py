@@ -36,6 +36,14 @@ TRAIN_CUTOFF_YEAR = 2022  # train on seasons up to and including 2022
 RANDOM_SEED = 42
 TARGET_CLASSES = ["home_win", "draw", "away_win"]
 
+# ── Time Decay ─────────────────────────────────────────────────────────────────
+TIME_DECAY_HALF_LIFE_DAYS = 730    # w=0.5 at 2 years before reference date
+ELO_SEASON_REGRESSION = 0.20       # regress 20% toward ELO_INITIAL at season start
+
+# ── EWMA Form ──────────────────────────────────────────────────────────────────
+EWMA_ALPHA_SHORT = 0.35            # ~5-match effective memory
+EWMA_ALPHA_LONG  = 0.18            # ~10-match effective memory
+
 # ── API ────────────────────────────────────────────────────────────────────────
 API_HOST = "0.0.0.0"
 API_PORT = 8000

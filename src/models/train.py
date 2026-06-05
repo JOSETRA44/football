@@ -19,14 +19,14 @@ from config import FEATURES_DIR, MODELS_DIR, TRAIN_CUTOFF_YEAR, RANDOM_SEED
 from src.features.pipeline import FEATURE_COLS, TARGET_LABEL
 
 
-def load_data() -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+def load_data():
     path = FEATURES_DIR / "training_set.parquet"
     df = pl.read_parquet(path).sort("match_date")
 
     feature_cols = [c for c in FEATURE_COLS if c in df.columns]
     missing = set(FEATURE_COLS) - set(feature_cols)
     if missing:
-        print(f"  Warning: {len(missing)} features not available (events not loaded): {missing}")
+        print(f"  Warning: {len(missing)} features not available: {sorted(missing)}")
 
     cutoff = pl.date(TRAIN_CUTOFF_YEAR, 12, 31)
     train = df.filter(pl.col("match_date") <= cutoff)
@@ -37,12 +37,20 @@ def load_data() -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     X_val = val.select(feature_cols).fill_null(0).to_numpy()
     y_val = val[TARGET_LABEL].to_numpy()
 
+    # sample_weight column added by time_decay step in pipeline
+    w_train = (
+        train["sample_weight"].to_numpy()
+        if "sample_weight" in train.columns
+        else np.ones(len(train))
+    )
+
     print(f"  Train: {len(train):,} matches  |  Val: {len(val):,} matches")
     print(f"  Features used: {len(feature_cols)}")
-    return X_train, y_train, X_val, y_val, feature_cols
+    print(f"  Weight range: [{w_train.min():.4f}, {w_train.max():.4f}]  mean={w_train.mean():.4f}")
+    return X_train, y_train, X_val, y_val, feature_cols, w_train
 
 
-def train_xgboost(X_train, y_train) -> CalibratedClassifierCV:
+def train_xgboost(X_train, y_train, sample_weight=None) -> CalibratedClassifierCV:
     base = xgb.XGBClassifier(
         n_estimators=500,
         max_depth=5,
@@ -56,11 +64,11 @@ def train_xgboost(X_train, y_train) -> CalibratedClassifierCV:
         verbosity=0,
     )
     calibrated = CalibratedClassifierCV(base, cv=5, method="isotonic")
-    calibrated.fit(X_train, y_train)
+    calibrated.fit(X_train, y_train, sample_weight=sample_weight)
     return calibrated
 
 
-def train_lightgbm(X_train, y_train) -> CalibratedClassifierCV:
+def train_lightgbm(X_train, y_train, sample_weight=None) -> CalibratedClassifierCV:
     base = lgb.LGBMClassifier(
         n_estimators=500,
         max_depth=5,
@@ -73,7 +81,7 @@ def train_lightgbm(X_train, y_train) -> CalibratedClassifierCV:
         verbosity=-1,
     )
     calibrated = CalibratedClassifierCV(base, cv=5, method="isotonic")
-    calibrated.fit(X_train, y_train)
+    calibrated.fit(X_train, y_train, sample_weight=sample_weight)
     return calibrated
 
 

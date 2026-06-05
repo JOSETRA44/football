@@ -3,6 +3,7 @@ FastAPI prediction service.
 
 Endpoints:
   GET /health              - liveness check
+  GET /teams               - list all teams in the database
   GET /predict/teams       - predict by team IDs
   GET /predict/{fixture_id} - predict by Sportmonks fixture ID (fetches odds too)
   GET /upcoming            - list upcoming fixtures with predictions
@@ -15,6 +16,7 @@ from contextlib import asynccontextmanager
 from typing import Annotated
 
 from fastapi import FastAPI, HTTPException, Query
+from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
 from src.prediction.predictor import Predictor, Prediction
@@ -36,8 +38,15 @@ async def lifespan(app: FastAPI):
 app = FastAPI(
     title="Football Predictor API",
     description="Match outcome predictions using xG, ELO, and ML ensemble",
-    version="1.0.0",
+    version="2.0.0",
     lifespan=lifespan,
+)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["http://localhost:3000"],
+    allow_methods=["GET", "POST"],
+    allow_headers=["*"],
 )
 
 
@@ -48,11 +57,56 @@ class PredictionResponse(BaseModel):
     probabilities: dict
     expected_value: dict
     implied_market_probs: dict | None
+    score_prediction: dict | None = None
+
+
+class TeamItem(BaseModel):
+    id: int
+    name: str
+
+
+class TeamsResponse(BaseModel):
+    teams: list[TeamItem]
+    count: int
+
+
+class UpcomingResponse(BaseModel):
+    count: int
+    fixtures: list[dict]
+    warning: str | None = None
 
 
 @app.get("/health")
 def health():
     return {"status": "ok", "model_loaded": _predictor is not None}
+
+
+@app.get("/teams", response_model=TeamsResponse)
+def list_teams():
+    """Return all teams available in the StatsBomb database."""
+    try:
+        import duckdb
+        import os
+
+        db_path = os.path.join(os.path.dirname(__file__), "..", "..", "data", "db", "football.duckdb")
+        db_path = os.path.normpath(db_path)
+
+        con = duckdb.connect(db_path, read_only=True)
+        rows = con.execute("""
+            SELECT team_id, team_name
+            FROM (
+                SELECT home_team_id AS team_id, home_team_name AS team_name FROM matches
+                UNION
+                SELECT away_team_id, away_team_name FROM matches
+            ) t
+            ORDER BY team_name
+        """).fetchall()
+        con.close()
+
+        teams = [{"id": r[0], "name": r[1]} for r in rows if r[1]]
+        return {"teams": teams, "count": len(teams)}
+    except Exception as e:
+        raise HTTPException(500, f"Database error: {e}")
 
 
 @app.get("/predict/teams", response_model=PredictionResponse)
@@ -103,7 +157,6 @@ def predict_fixture(fixture_id: int):
 
     implied_probs = extract_implied_probs_from_odds(odds_data)
 
-    # Note: Sportmonks team IDs differ from StatsBomb — use ELO defaults for new teams
     pred = _predictor.predict(
         home_team_id=home.get("id", 0),
         away_team_id=away.get("id", 0),
@@ -115,19 +168,20 @@ def predict_fixture(fixture_id: int):
     return pred.to_dict()
 
 
-@app.get("/upcoming")
+@app.get("/upcoming", response_model=UpcomingResponse)
 def upcoming_fixtures(
     league_ids: Annotated[str | None, Query(description="Comma-separated Sportmonks league IDs")] = None,
-    days: int = 3,
+    days: int = 7,
 ):
-    """Return upcoming fixtures with predictions."""
+    """Return upcoming fixtures with predictions. Returns empty list gracefully if off-season."""
     if _predictor is None:
         raise HTTPException(503, "Model not loaded")
+
+    warning: str | None = None
 
     try:
         from src.data.sportmonks.client import SportmonksClient
         from src.data.sportmonks.endpoints import FootballEndpoints
-        from src.data.sportmonks.sync import extract_implied_probs_from_odds
 
         ids = [int(x) for x in league_ids.split(",")] if league_ids else None
 
@@ -135,31 +189,43 @@ def upcoming_fixtures(
             ep = FootballEndpoints(client)
             fixtures = ep.get_upcoming_fixtures(league_ids=ids, days_ahead=days)
     except Exception as e:
-        raise HTTPException(502, f"Sportmonks API error: {e}")
+        # Off-season, no fixtures, or API error — return empty list with warning
+        warning = str(e)
+        fixtures = []
+
+    if not fixtures:
+        return {"count": 0, "fixtures": [], "warning": warning}
 
     predictions = []
     for fx in fixtures:
-        participants = fx.get("participants", [])
-        home = next((p for p in participants if (p.get("meta") or {}).get("location") == "home"), None)
-        away = next((p for p in participants if (p.get("meta") or {}).get("location") == "away"), None)
-        if not home or not away:
+        try:
+            participants = fx.get("participants", [])
+            home = next((p for p in participants if (p.get("meta") or {}).get("location") == "home"), None)
+            away = next((p for p in participants if (p.get("meta") or {}).get("location") == "away"), None)
+            if not home or not away:
+                continue
+
+            odds_data = fx.get("odds", [])
+
+            try:
+                from src.data.sportmonks.sync import extract_implied_probs_from_odds
+                implied_probs = extract_implied_probs_from_odds(odds_data) if odds_data else None
+            except Exception:
+                implied_probs = None
+
+            pred = _predictor.predict(
+                home_team_id=home.get("id", 0),
+                away_team_id=away.get("id", 0),
+                home_team_name=home.get("name", "Home"),
+                away_team_name=away.get("name", "Away"),
+                fixture_id=fx.get("id"),
+                implied_probs=implied_probs,
+            )
+            predictions.append({
+                "date": fx.get("starting_at"),
+                **pred.to_dict(),
+            })
+        except Exception:
             continue
-
-        # Extract odds if embedded
-        odds_data = fx.get("odds", [])
-        implied_probs = extract_implied_probs_from_odds(odds_data) if odds_data else None
-
-        pred = _predictor.predict(
-            home_team_id=home.get("id", 0),
-            away_team_id=away.get("id", 0),
-            home_team_name=home.get("name", "Home"),
-            away_team_name=away.get("name", "Away"),
-            fixture_id=fx.get("id"),
-            implied_probs=implied_probs,
-        )
-        predictions.append({
-            "date": fx.get("starting_at"),
-            **pred.to_dict(),
-        })
 
     return {"count": len(predictions), "fixtures": predictions}
