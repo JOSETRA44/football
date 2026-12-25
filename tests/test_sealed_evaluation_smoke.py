@@ -48,11 +48,12 @@ def test_sealed_evaluation_end_to_end(tmp_path):
     data = tmp_path / "data"
     write_synthetic_open_data(data)
     out = tmp_path / "out"
-    subprocess.run(
+    proc = subprocess.run(
         [sys.executable, str(ROOT / "scripts" / "07_sealed_evaluation.py"),
          "--data-dir", str(data), "--out", str(out), "--open-data-commit", "synthetic"],
-        check=True, cwd=ROOT, capture_output=True, text=True,
+        cwd=ROOT, capture_output=True, text=True,
     )
+    assert proc.returncode == 0, proc.stderr[-4000:]
     m = json.loads((out / "metrics.json").read_text())
     assert m["split"]["train"]["n"] == 3 * 22 * 6
     assert m["split"]["val"]["n"] == 22 * 6

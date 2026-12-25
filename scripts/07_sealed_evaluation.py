@@ -47,7 +47,14 @@ ORIGINAL_FEATURE_COLS = FEATURE_COLS[:-1] + [
 
 
 def add_original_season_features(df: pl.DataFrame) -> pl.DataFrame:
-    """Original (leaky / mis-grouped) season features, for diagnostic D1 only."""
+    """
+    Original (leaky / mis-grouped) season features, for diagnostic D1 only.
+    Same-match xG/shot columns are 0, exactly what the original pipeline
+    produced without event Parquets (attach_xg_to_matches fallback).
+    """
+    df = df.with_columns([pl.lit(0.0).alias(c) for c in
+                          ("xg_home", "xg_away", "shots_home", "shots_away",
+                           "shots_on_target_home", "shots_on_target_away")])
     return df.with_columns([
         (pl.col("match_week").cast(pl.Float64)
          / pl.col("match_week").max().over("season_id").cast(pl.Float64)
