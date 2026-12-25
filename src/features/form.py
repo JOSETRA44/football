@@ -64,11 +64,11 @@ def compute_form_features(matches: pl.DataFrame) -> pl.DataFrame:
             team_view
             .sort(["team_id", "match_date"])
             .with_columns([
-                pl.col("pts").shift(1).rolling_mean(w, min_periods=1).over("team_id").alias(f"form_pts_{w}"),
-                pl.col("gf").shift(1).rolling_mean(w, min_periods=1).over("team_id").alias(f"form_gf_{w}"),
-                pl.col("ga").shift(1).rolling_mean(w, min_periods=1).over("team_id").alias(f"form_ga_{w}"),
-                pl.col("xgf").shift(1).rolling_mean(w, min_periods=1).over("team_id").alias(f"form_xgf_{w}"),
-                pl.col("xga").shift(1).rolling_mean(w, min_periods=1).over("team_id").alias(f"form_xga_{w}"),
+                pl.col("pts").shift(1).rolling_mean(w, min_samples=1).over("team_id").alias(f"form_pts_{w}"),
+                pl.col("gf").shift(1).rolling_mean(w, min_samples=1).over("team_id").alias(f"form_gf_{w}"),
+                pl.col("ga").shift(1).rolling_mean(w, min_samples=1).over("team_id").alias(f"form_ga_{w}"),
+                pl.col("xgf").shift(1).rolling_mean(w, min_samples=1).over("team_id").alias(f"form_xgf_{w}"),
+                pl.col("xga").shift(1).rolling_mean(w, min_samples=1).over("team_id").alias(f"form_xga_{w}"),
             ])
             .select(["match_id", "team_id", f"form_pts_{w}", f"form_gf_{w}", f"form_ga_{w}",
                      f"form_xgf_{w}", f"form_xga_{w}"])

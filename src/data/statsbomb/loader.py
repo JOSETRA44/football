@@ -81,13 +81,13 @@ def load_competitions() -> pl.DataFrame:
     return pl.read_json(path)
 
 
-def _match_files() -> list[Path]:
-    return sorted((STATSBOMB_DIR / "matches").rglob("*.json"))
+def _match_files(statsbomb_dir: Path | None = None) -> list[Path]:
+    return sorted(((statsbomb_dir or STATSBOMB_DIR) / "matches").rglob("*.json"))
 
 
-def load_matches() -> pl.DataFrame:
+def load_matches(statsbomb_dir: Path | None = None) -> pl.DataFrame:
     frames: list[dict] = []
-    for path in _match_files():
+    for path in _match_files(statsbomb_dir):
         raw = json.loads(path.read_bytes())
         for m in raw:
             frames.append({

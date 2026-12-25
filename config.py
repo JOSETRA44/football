@@ -6,7 +6,7 @@ load_dotenv()
 
 # ── Paths ──────────────────────────────────────────────────────────────────────
 ROOT = Path(__file__).parent
-STATSBOMB_DIR = ROOT / "open-data" / "data"
+STATSBOMB_DIR = Path(os.getenv("STATSBOMB_DATA_DIR", ROOT / "open-data" / "data"))
 DATA_DIR = ROOT / "data"
 DB_PATH = DATA_DIR / "db" / "football.duckdb"
 FEATURES_DIR = DATA_DIR / "features"
