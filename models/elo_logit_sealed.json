@@ -1,0 +1,35 @@
+{
+  "model": "elo_logit",
+  "feature": "elo_diff_pre",
+  "classes": [
+    "home_win",
+    "draw",
+    "away_win"
+  ],
+  "mu": 3.6718555449507586,
+  "sd": 124.43335267244213,
+  "coef": [
+    0.6893790194121505,
+    -0.077660158060567,
+    -0.6117188613515862
+  ],
+  "intercept": [
+    0.32944059971148487,
+    -0.24320340486982217,
+    -0.0862371948416627
+  ],
+  "metadata": {
+    "fit_period": "<= 2022-12-31",
+    "n_fit": 2901,
+    "open_data_commit": "4b73468fc5b0f1950f9f66fada70ad3a4f9327cb",
+    "run_url": "https://github.com/JOSETRA44/football/actions/runs/51788766420",
+    "rule": "docs/evaluacion-regla-sellada.md",
+    "test_metrics": {
+      "period": "2023-01-01 -> 2025-07-27",
+      "n": 1060,
+      "brier": 0.18791968206804044,
+      "log_loss": 0.9539047838372147,
+      "accuracy": 0.560377358490566
+    }
+  }
+}

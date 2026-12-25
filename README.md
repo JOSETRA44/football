@@ -1,6 +1,6 @@
 # Football Predictor
 
-A football match outcome (1X2) prediction engine built on StatsBomb open data (match level), ELO / form / head-to-head features, and an XGBoost + LightGBM ensemble, with an optional live-fixture integration through the Sportmonks API v3 (requires a token; not evaluated).
+A football match outcome (1X2) prediction engine built on StatsBomb open data (match level). The API serves the model adopted by a pre-registered out-of-sample evaluation: a **multinomial logistic regression on the pre-match ELO difference (ELO-logit)**. An XGBoost + LightGBM ensemble over ELO / form / head-to-head features was evaluated too and lost; it is kept only as an evaluation candidate. A Sportmonks API v3 client (requires a token; not evaluated) only lists fixtures.
 
 ---
 
@@ -23,7 +23,7 @@ Measured under a rule written and committed **before** measuring: [`docs/evaluac
 | **ELO-logit** (logistic regression on ELO difference) — **adopted** | **0.1879** | **0.9539** | **56.0%** | 0.0425 |
 | XGBoost + LightGBM stacking ensemble, leakage fixed | 0.1929 | 0.9771 | 54.0% | 0.0480 |
 
-Paired bootstrap of ΔBrier (2,000 resamples, seed 42): ELO-logit vs baseline −0.0266 [−0.0318, −0.0216]; ensemble vs baseline −0.0216 [−0.0259, −0.0172]; **ensemble vs ELO-logit +0.0050 [+0.0018, +0.0082]** — the ensemble is significantly *worse* than the one-feature ELO model. Per the pre-registered rule, the adopted model is the ELO-logit. The API below still serves the ensemble; switching it is pending.
+Paired bootstrap of ΔBrier (2,000 resamples, seed 42): ELO-logit vs baseline −0.0266 [−0.0318, −0.0216]; ensemble vs baseline −0.0216 [−0.0259, −0.0172]; **ensemble vs ELO-logit +0.0050 [+0.0018, +0.0082]** — the ensemble is significantly *worse* than the one-feature ELO model. Per the pre-registered rule, the adopted model is the ELO-logit, and it is what the [API](#api-server) serves (parity with the evaluation is checked in CI, see [Serving parity](#serving-parity)).
 
 **About the figures previously shown here** (Brier 0.1858, accuracy 55.6%, log-loss 0.9446 on 1,060 matches): **not reproduced**. The test set is the same size (1,060), but in the original procedure the stacking meta-learner was fitted on the same 2023–2025 matches it was scored on, and the feature list included statistics of the match being predicted (xG, shots) and a season-progress feature computed from future matchweeks. Re-running that original procedure as-is on match-level data gives Brier 0.1881 / accuracy 55.4% / log-loss 0.9564 (diagnostic only, leaky). With the leakage removed the ensemble gives 0.1929 / 54.0% / 0.9771.
 
@@ -33,8 +33,9 @@ Paired bootstrap of ΔBrier (2,000 resamples, seed 42): ELO-logit vs baseline �
 - Home advantage is applied even at neutral tournament venues; calibration tables show the models over-predict home wins in the middle deciles.
 - Labels use the final score published by StatsBomb (includes extra time in knockout games), not always the 90-minute 1X2.
 - No market (bookmaker) baseline: no public odds file covers this test set without credentials.
-- xG-based features, the score model (`scripts/06_train_score_model.py`) and the live Sportmonks path were not evaluated.
-- Betting returns / expected value are out of scope; the former ROI simulation (against fictitious uniform odds) was removed.
+- xG-based features, the score model (`scripts/06_train_score_model.py`) and the live Sportmonks path were not evaluated, and none of them is served.
+- The model has one input (ELO difference): no lineups, injuries, venue or competition context.
+- Betting / expected value are out of scope; the former ROI simulation (against fictitious uniform odds) and the API's expected-value fields were removed.
 
 ---
 
@@ -53,24 +54,18 @@ Paired bootstrap of ΔBrier (2,000 resamples, seed 42): ELO-logit vs baseline �
                               │
                ┌──────────────┴──────────────────┐
                │                                 │
-   ┌───────────▼──────────┐        ┌─────────────▼──────────┐
-   │  Ensemble model       │        │  Feature pipeline       │
-   │  XGBoost + LightGBM   │        │  ELO · Form · H2H · xG │
-   │  + LogReg meta-learner│        │  (src/features/)        │
-   └───────────────────────┘        └──────────┬─────────────┘
-                                               │
-                              ┌────────────────┴──────────────────┐
-                              │                                   │
-               ┌──────────────▼──────────┐      ┌────────────────▼──────────┐
-               │  DuckDB  (historical)    │      │  Sportmonks API v3 (live) │
-               │  data/db/football.duckdb│      │  src/data/sportmonks/     │
-               └─────────────┬───────────┘      └───────────────────────────┘
-                             │
-               ┌─────────────▼───────────┐
-               │  StatsBomb Parquets      │
-               │  data/features/*.parquet │
-               └─────────────────────────┘
+   ┌───────────▼──────────────────┐   ┌───────────▼────────────────────┐
+   │  ELO-logit (served)           │   │  ELO replay (src/features/elo) │
+   │  models/elo_logit_sealed.json │   │  matches before `as_of` only   │
+   └───────────────────────────────┘   └───────────┬────────────────────┘
+                                                   │
+                                     ┌─────────────▼─────────────┐
+                                     │  StatsBomb match files     │
+                                     │  open-data/data/matches/   │
+                                     └───────────────────────────┘
 ```
+
+The training / evaluation side (`scripts/02`–`03`, `07`) additionally builds form, H2H and rest features, the ensemble, and DuckDB / Parquet intermediates; the API uses none of them.
 
 **Pattern**: Modular monolith. Clear layer separation (data → features → models → API) with no cross-layer imports. Can be decomposed into microservices if scale requires it.
 
@@ -86,7 +81,7 @@ Paired bootstrap of ΔBrier (2,000 resamples, seed 42): ELO-logit vs baseline �
 | ML | **XGBoost + LightGBM** | SOTA on tabular data; calibrated with Isotonic Regression |
 | Ensemble | **LogisticRegression** (meta-learner) | Stacks base model probabilities |
 | API | **FastAPI** | Async, typed, OpenAPI docs out of the box |
-| Live data | **Sportmonks API v3** | Fixtures, odds, livescores |
+| Live data | **Sportmonks API v3** | Fixture listing only (not used for predictions) |
 | HTTP client | **httpx + tenacity** | Token-bucket rate limiting, exponential backoff |
 | Historical data | **StatsBomb open-data** | match-level data (events optional) |
 
@@ -114,10 +109,11 @@ football/
 │   │   └── pipeline.py          # Orchestrates all features → training_set.parquet
 │   ├── models/
 │   │   ├── train.py             # Temporal train/val split, calibration
-│   │   ├── ensemble.py          # Stacking ensemble
+│   │   ├── ensemble.py          # Stacking ensemble (evaluation candidate, not served)
+│   │   ├── elo_logit.py         # ELO-logit: adopted and served model
 │   │   └── evaluate.py          # Metric printout (definitions in src/evaluation/metrics.py)
 │   ├── prediction/
-│   │   └── predictor.py         # Real-time feature computation + inference
+│   │   └── predictor.py         # Served predictor: ELO before `as_of` → ELO-logit
 │   └── api/
 │       └── main.py              # FastAPI endpoints
 ├── scripts/
@@ -125,7 +121,10 @@ football/
 │   ├── 02_feature_engineering.py
 │   ├── 03_train_models.py
 │   ├── 04_sync_sportmonks.py    # Upcoming fixtures + predictions
-│   └── 05_backtest.py           # Out-of-sample evaluation
+│   ├── 05_backtest.py           # Out-of-sample evaluation
+│   ├── 07_sealed_evaluation.py  # Sealed evaluation (rule in docs/)
+│   └── 08_serving_parity.py     # Served predictor vs sealed evaluation
+├── models/elo_logit_sealed.json # Served model parameters (fit ≤ 2022, exported by 07)
 ├── data/
 │   ├── db/football.duckdb       # DuckDB database (gitignored)
 │   ├── features/*.parquet       # Computed features (gitignored)
@@ -209,12 +208,14 @@ Sealed temporal split: base models on ≤ 2021, stacking meta-learner on 2022, m
 
 **Output**: `data/models/xgboost.joblib`, `lightgbm.joblib`, `ensemble.joblib`
 
-### Step 4 — Live Predictions via Sportmonks
+### Step 4 — Sportmonks fixture listing (optional)
 
 ```bash
-# Fetch upcoming fixtures for Premier League (id=8) and La Liga (id=564)
+# List upcoming fixtures for Premier League (id=8) and La Liga (id=564); requires SPORTMONKS_API_TOKEN
 .venv\Scripts\python scripts/04_sync_sportmonks.py --days 7 --leagues 8,564
 ```
+
+It does not predict: Sportmonks team IDs are not StatsBomb team IDs and the repository has no mapping between them.
 
 ### Step 5 — Backtesting
 
@@ -236,60 +237,68 @@ python scripts/07_sealed_evaluation.py --data-dir open-data/data --out results/
 
 ## API Server
 
+The API serves **only** the adopted ELO-logit (fit on matches ≤ 2022-12-31, parameters in `models/elo_logit_sealed.json`, exported by the sealed evaluation run). It needs the StatsBomb match files (match level only, the same pinned commit as the evaluation; not stored in this repo):
+
 ```bash
-.venv\Scripts\python -m uvicorn src.api.main:app --host 0.0.0.0 --port 8000 --reload
+git init -q open-data && cd open-data
+git remote add origin https://github.com/statsbomb/open-data.git
+git config core.sparseCheckout true
+printf 'data/competitions.json\ndata/matches/\nLICENSE.pdf\n' > .git/info/sparse-checkout
+git fetch -q --depth 1 --filter=blob:none origin 4b73468fc5b0f1950f9f66fada70ad3a4f9327cb && git checkout -q FETCH_HEAD
+cd ..
+python -m uvicorn src.api.main:app --host 0.0.0.0 --port 8000
 ```
 
-Interactive docs available at `http://localhost:8000/docs`
+Environment: `STATSBOMB_DATA_DIR` (default `open-data/data`), `ELO_LOGIT_MODEL_PATH` (default `models/elo_logit_sealed.json`). If the data or the model file is missing the API still starts, `/health` reports `model_loaded: false` with the reason, and prediction endpoints return 503. Interactive docs: `http://localhost:8000/docs`.
+
+### How a prediction is made
+
+1. Take the completed matches in the loaded data dated **strictly before** `as_of` (default: today). Only their final scores are used: no xG, shots, lineups or any statistic of the match being predicted, nothing on/after `as_of`.
+2. Replay them with the same ELO code used for the evaluation features (`src/features/elo.py`: start 1500, K 40/20, +100 home advantage, 20% regression toward 1500 at each team's first match of a calendar year).
+3. Feed the pre-match ELO difference (home − away) to the ELO-logit. Probabilities are returned unrounded.
+
+Ratings only move with matches present in the StatsBomb data, which is a selected subset: `ratings_through` says which date the ratings reflect. For a date far after it, the ratings are stale.
+
+### Teams without ELO history
+
+If either team has **no completed match before `as_of`** in the loaded data, the API returns **HTTP 422** (`"error": "no_elo_history"`, with the team IDs) and no probabilities. It does not fall back to the initial rating of 1500, because an ID without history is as likely to be a typo or an ID from another provider as a genuinely new team. Note that the sealed evaluation did score such teams at 1500 (they are part of its 1,060 test matches); the parity check reports how many test matches the API refuses for this reason.
 
 ### Endpoints
 
 #### `GET /health`
 ```json
-{ "status": "ok", "model_loaded": true }
+{ "status": "ok", "model_loaded": true, "model": "elo_logit", "data_last_match_date": "2025-07-27", "load_error": null }
 ```
 
-#### `GET /predict/teams?home_id=217&away_id=220&home_name=Barcelona&away_name=Real+Madrid`
+#### `GET /model`
+Model parameters and provenance (fit period, open-data commit, evaluation run, test metrics) and the declared limits.
 
-Predict using StatsBomb team IDs.
+#### `GET /teams`
+StatsBomb team IDs in the loaded data, with number of matches and last match date.
+
+#### `GET /predict/teams?home_id=<id>&away_id=<id>[&as_of=YYYY-MM-DD]`
+
+Response shape (the `<…>` are placeholders, not real output):
 
 ```json
 {
-  "fixture_id": null,
-  "home_team": "Barcelona",
-  "away_team": "Real Madrid",
-  "probabilities": {
-    "home_win": 0.2337,
-    "draw":     0.2435,
-    "away_win": 0.5228
-  },
-  "expected_value": {
-    "home": null,
-    "draw": null,
-    "away": null
-  },
-  "implied_market_probs": null
+  "home_team": { "id": <int>, "name": "<str>", "elo_pre": <float>, "matches_before": <int> },
+  "away_team": { "id": <int>, "name": "<str>", "elo_pre": <float>, "matches_before": <int> },
+  "as_of": "<date>",
+  "ratings_through": "<date of last match used>",
+  "elo_diff_pre": <float>,
+  "probabilities": { "home_win": <float>, "draw": <float>, "away_win": <float> },
+  "model": { "name": "elo_logit", "fit_period": "<= 2022-12-31", "open_data_commit": "4b73468…", "run_url": "…", "test_metrics": { … } }
 }
 ```
 
-#### `GET /predict/{fixture_id}`
+Errors: 422 `no_elo_history` (see above) or `invalid_request` (same team twice), 503 if the model/data are not loaded.
 
-Predict a Sportmonks fixture (requires `SPORTMONKS_API_TOKEN`). The `expected_value` / `implied_market_probs` fields are a raw comparison with bookmaker odds, **out of scope and not evaluated**: they are not evidence of any betting edge. The example values below are illustrative, not real output.
+The former `GET /predict/{fixture_id}` and `GET /upcoming` (Sportmonks fixtures) were removed: Sportmonks team IDs are not StatsBomb IDs, so they were being rated as unknown teams; and the expected-value / market fields are out of scope.
 
-```json
-{
-  "fixture_id": 19123456,
-  "home_team": "Arsenal",
-  "away_team": "Chelsea",
-  "probabilities": { "home_win": 0.48, "draw": 0.25, "away_win": 0.27 },
-  "expected_value": { "home": 0.12, "draw": -0.08, "away": -0.19 },
-  "implied_market_probs": { "home": 0.43, "draw": 0.27, "away": 0.30 }
-}
-```
+### Serving parity
 
-#### `GET /upcoming?league_ids=8,564&days=3`
-
-All upcoming fixtures with predictions. Returns a list of prediction objects.
+`scripts/08_serving_parity.py` runs in GitHub Actions (job `serving-parity`) on the pinned data: for every test match of the sealed evaluation it calls the served predictor as the API does (teams + `as_of` = match date) and compares with the probabilities of the sealed run 51736293611 (`tests/fixtures/sealed_run_51736293611_c1_test_predictions.csv`, only `match_id` + C1 probabilities) and with the current run. It also checks that the served parameters equal a fresh fit with the sealed procedure. PARITY_RESULTS_PLACEHOLDER
 
 ---
 
@@ -318,7 +327,7 @@ XGBoost  ─┐
            ├─► probabilities ─► LogisticRegression (meta) ─► final P(1X2)
 LightGBM ─┘
 ```
-Both base models calibrated with Isotonic Regression (5-fold, inside the training period) before stacking; the meta-learner is fitted on the 2022 validation split only. Measured out of sample it is worse than the ELO-logit (see above).
+Both base models calibrated with Isotonic Regression (5-fold, inside the training period) before stacking; the meta-learner is fitted on the 2022 validation split only. Measured out of sample it is worse than the ELO-logit (see above), so it is **not served**.
 
 ---
 
@@ -333,7 +342,8 @@ Both base models calibrated with Isotonic Regression (5-fold, inside the trainin
 
 ## Roadmap
 
-- [ ] Serve the adopted ELO-logit model from the API (the API still loads the ensemble)
+- [x] Serve the adopted ELO-logit model from the API (parity checked in CI)
+- [ ] StatsBomb ↔ Sportmonks team-ID mapping (needed before predicting live fixtures)
 - [ ] Evaluate pre-match (shifted) xG form features under the sealed rule
 - [ ] Neutral-venue flag for tournaments
 - [ ] Add PPDA (Passes Allowed Per Defensive Action) as a pressing intensity feature

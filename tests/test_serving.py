@@ -126,6 +126,15 @@ def test_model_json_roundtrip(tmp_path, data):
     np.testing.assert_array_equal(m2.predict_proba_diff([-100, 0, 250]), model.predict_proba_diff([-100, 0, 250]))
 
 
+def test_committed_served_model_file():
+    m = EloLogitModel.load(ROOT / "models" / "elo_logit_sealed.json")
+    assert m.metadata["fit_period"] == "<= 2022-12-31"
+    assert m.metadata["open_data_commit"] == "4b73468fc5b0f1950f9f66fada70ad3a4f9327cb"
+    assert m.metadata["test_metrics"]["n"] == 1060
+    p = m.predict_proba_diff([-300, 0, 300])
+    assert np.allclose(p.sum(axis=1), 1) and p[0, 0] < p[1, 0] < p[2, 0]  # P(home) rises with ELO diff
+
+
 def test_parity_fixture_is_the_sealed_c1_output():
     ref = pl.read_csv(ROOT / "tests" / "fixtures" / "sealed_run_51736293611_c1_test_predictions.csv")
     assert ref.height == 1060 and ref["match_id"].n_unique() == 1060

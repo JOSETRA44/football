@@ -55,6 +55,6 @@ Bootstrap pareado de ΔBrier (2000 réplicas, semilla 42):
 
 ## Pendiente / no probado
 
-La API sigue sirviendo el ensemble (C2), no el modelo adoptado (C1). Tampoco
-se evaluaron las features de xG basadas en eventos, el modelo de marcador
+Actualización: la API ya sirve el modelo adoptado (C1, ELO-logit); paridad
+con esta corrida en la sección siguiente. No se evaluaron las features de xG basadas en eventos, el modelo de marcador
 (Dixon-Coles) ni la ruta en vivo de Sportmonks. No hay línea base de mercado.
