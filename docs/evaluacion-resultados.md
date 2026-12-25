@@ -53,8 +53,22 @@ Bootstrap pareado de ΔBrier (2000 réplicas, semilla 42):
   sobrestiman la victoria local en los deciles bajos y medios (en torneos, la
   ventaja de local se aplica aunque la sede sea neutral).
 
+## Modelo servido (actualización posterior, sin re-medir)
+
+La API sirve C1 (ELO-logit) con los parámetros `models/elo_logit_sealed.json`,
+exportados por la corrida 51788766420 con el mismo código y datos. Esa corrida
+reproduce esta: mismas métricas y probabilidades C1 idénticas en las 1.060
+filas (diferencia máxima 0,0).
+
+Paridad API ↔ evaluación (`scripts/08_serving_parity.py`, corrida
+51789160745, artefacto `serving-parity`): PASS. Parámetros vs reajuste:
+máx. |Δ| 5,6e-17. 994 de 1.060 partidos de test se sirven con máx.
+|Δ probabilidad| 1,1e-16 y el mismo `elo_diff_pre`. 66 se rechazan con HTTP 422
+porque algún equipo no tenía partidos previos (la evaluación les dio ELO 1500).
+Descriptivo, sin valor de decisión: en esos 994 partidos C1 da Brier 0,1881,
+log-loss 0,9548 y accuracy 55,9 %.
+
 ## Pendiente / no probado
 
-Actualización: la API ya sirve el modelo adoptado (C1, ELO-logit); paridad
-con esta corrida en la sección siguiente. No se evaluaron las features de xG basadas en eventos, el modelo de marcador
+No se evaluaron las features de xG basadas en eventos, el modelo de marcador
 (Dixon-Coles) ni la ruta en vivo de Sportmonks. No hay línea base de mercado.

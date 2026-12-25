@@ -35,6 +35,7 @@ Paired bootstrap of ΔBrier (2,000 resamples, seed 42): ELO-logit vs baseline �
 - No market (bookmaker) baseline: no public odds file covers this test set without credentials.
 - xG-based features, the score model (`scripts/06_train_score_model.py`) and the live Sportmonks path were not evaluated, and none of them is served.
 - The model has one input (ELO difference): no lineups, injuries, venue or competition context.
+- The API refuses teams without earlier matches (HTTP 422): 66 of the 1,060 test matches would have been refused.
 - Betting / expected value are out of scope; the former ROI simulation (against fictitious uniform odds) and the API's expected-value fields were removed.
 
 ---
@@ -298,7 +299,9 @@ The former `GET /predict/{fixture_id}` and `GET /upcoming` (Sportmonks fixtures)
 
 ### Serving parity
 
-`scripts/08_serving_parity.py` runs in GitHub Actions (job `serving-parity`) on the pinned data: for every test match of the sealed evaluation it calls the served predictor as the API does (teams + `as_of` = match date) and compares with the probabilities of the sealed run 51736293611 (`tests/fixtures/sealed_run_51736293611_c1_test_predictions.csv`, only `match_id` + C1 probabilities) and with the current run. It also checks that the served parameters equal a fresh fit with the sealed procedure. PARITY_RESULTS_PLACEHOLDER
+`scripts/08_serving_parity.py` runs in GitHub Actions (job `serving-parity`) on the pinned data: for every test match of the sealed evaluation it calls the served predictor as the API does (teams + `as_of` = match date) and compares with the probabilities of the sealed run 51736293611 (`tests/fixtures/sealed_run_51736293611_c1_test_predictions.csv`, only `match_id` + C1 probabilities) and with the current run. It also checks that the served parameters equal a fresh fit with the sealed procedure.
+
+Result ([run 51789160745](https://github.com/JOSETRA44/football/actions/runs/51789160745), artifact `serving-parity`): **PASS**. Served parameters vs fresh fit: max |Δ| 5.6e-17. Of the 1,060 test matches, **994 are served** with max |Δ probability| 1.1e-16 vs the sealed run (identical `elo_diff_pre`); **66 are refused with 422** because at least one team had no earlier match in the data (the evaluation scored them at ELO 1500). On those 994 matches the evaluated C1 probabilities give Brier 0.1881, log-loss 0.9548, accuracy 55.9% (descriptive; the adopted figures remain the full-test ones above).
 
 ---
 
