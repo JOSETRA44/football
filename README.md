@@ -1,20 +1,42 @@
 # Football Predictor
 
-A high-precision football match outcome prediction engine built on 12.8 GB of historical event data from StatsBomb, live fixture data from Sportmonks API v3, and a calibrated XGBoost + LightGBM ensemble.
+A football match outcome (1X2) prediction engine built on StatsBomb open data (match level), ELO / form / head-to-head features, and an XGBoost + LightGBM ensemble, with an optional live-fixture integration through the Sportmonks API v3 (requires a token; not evaluated).
 
 ---
 
 ## Overview
 
-The system ingests granular tactical event data (shots, passes, carries, xG) from over 4,235 matches across 25+ competitions (1958–2025), engineers 32 predictive features, and outputs calibrated probability distributions for 1X2 outcomes — with optional expected value calculation against bookmaker odds.
+The system builds pre-match features (ELO, rolling and EWMA form, head-to-head, rest days) from historical StatsBomb matches and outputs probability distributions for 1X2 outcomes.
 
-**Validation performance (1,060 out-of-sample matches, 2023–2025):**
+### Measured out-of-sample performance
 
-| Metric | Score | Benchmark |
-|---|---|---|
-| Brier Score | **0.1858** | < 0.22 (human expert) |
-| Accuracy | **55.6%** | 33% (random), ~45% (naive) |
-| Log-Loss | **0.9446** | — |
+Measured under a rule written and committed **before** measuring: [`docs/evaluacion-regla-sellada.md`](docs/evaluacion-regla-sellada.md). Reproducible run: [GitHub Actions run 51736293611](https://github.com/JOSETRA44/football/actions/runs/51736293611) (artifact `sealed-evaluation-results`: `metrics.json`, `metrics.md` with calibration tables, `test_predictions.csv`).
+
+- Data: StatsBomb open-data, pinned commit `4b73468`, match files only: 3,961 matches with a score.
+- Split: train ≤ 2021-12-31 (n=2,708) · validation 2022 (n=193, stacking meta-learner only) · **test 2023-01-01 → 2025-07-27 (n=1,060)**.
+- Brier = mean over the 3 classes, `(1/N) Σ_i (1/3) Σ_k (p_ik − o_ik)²` (multiply by 3 for the 0–2 "sum" form).
+
+| Model (test, n=1,060) | Brier | Log-loss | Accuracy | ECE (mean of classes) |
+|---|---|---|---|---|
+| Uniform 1/3 | 0.2222 | 1.0986 | 43.0% | 0.0832 |
+| Naive: class frequencies ≤ 2022 (**baseline**) | 0.2146 | 1.0618 | 43.0% | 0.0285 |
+| **ELO-logit** (logistic regression on ELO difference) — **adopted** | **0.1879** | **0.9539** | **56.0%** | 0.0425 |
+| XGBoost + LightGBM stacking ensemble, leakage fixed | 0.1929 | 0.9771 | 54.0% | 0.0480 |
+
+Paired bootstrap of ΔBrier (2,000 resamples, seed 42): ELO-logit vs baseline −0.0266 [−0.0318, −0.0216]; ensemble vs baseline −0.0216 [−0.0259, −0.0172]; **ensemble vs ELO-logit +0.0050 [+0.0018, +0.0082]** — the ensemble is significantly *worse* than the one-feature ELO model. Per the pre-registered rule, the adopted model is the ELO-logit. The API below still serves the ensemble; switching it is pending.
+
+**About the figures previously shown here** (Brier 0.1858, accuracy 55.6%, log-loss 0.9446 on 1,060 matches): **not reproduced**. The test set is the same size (1,060), but in the original procedure the stacking meta-learner was fitted on the same 2023–2025 matches it was scored on, and the feature list included statistics of the match being predicted (xG, shots) and a season-progress feature computed from future matchweeks. Re-running that original procedure as-is on match-level data gives Brier 0.1881 / accuracy 55.4% / log-loss 0.9564 (diagnostic only, leaky). With the leakage removed the ensemble gives 0.1929 / 54.0% / 0.9771.
+
+### Limits
+
+- Coverage is whatever StatsBomb publishes, which is heavily selected: e.g. La Liga seasons with only Barcelona matches, Bundesliga 2023/24 with only Leverkusen matches, plus international tournaments and women's leagues. The test set (2023–2025, n=1,060) is 771 women's club-league matches (WSL, Frauen-Bundesliga, Liga F, Serie A Women, NWSL), 95 women's tournament matches, 135 men's tournament matches (AFCON, Copa América, Euro) and 59 men's club matches (Leverkusen's Bundesliga, PSG's Ligue 1, MLS). Results do not transfer to "any league".
+- Home advantage is applied even at neutral tournament venues; calibration tables show the models over-predict home wins in the middle deciles.
+- Labels use the final score published by StatsBomb (includes extra time in knockout games), not always the 90-minute 1X2.
+- No market (bookmaker) baseline: no public odds file covers this test set without credentials.
+- xG-based features, the score model (`scripts/06_train_score_model.py`) and the live Sportmonks path were not evaluated.
+- Betting returns / expected value are out of scope; the former ROI simulation (against fictitious uniform odds) was removed.
+
+---
 
 ---
 
@@ -66,7 +88,7 @@ The system ingests granular tactical event data (shots, passes, carries, xG) fro
 | API | **FastAPI** | Async, typed, OpenAPI docs out of the box |
 | Live data | **Sportmonks API v3** | Fixtures, odds, livescores |
 | HTTP client | **httpx + tenacity** | Token-bucket rate limiting, exponential backoff |
-| Historical data | **StatsBomb open-data** | 4,235 matches, 25+ competitions, full event streams |
+| Historical data | **StatsBomb open-data** | match-level data (events optional) |
 
 ---
 
@@ -93,7 +115,7 @@ football/
 │   ├── models/
 │   │   ├── train.py             # Temporal train/val split, calibration
 │   │   ├── ensemble.py          # Stacking ensemble
-│   │   └── evaluate.py          # Brier, log-loss, simulated ROI
+│   │   └── evaluate.py          # Metric printout (definitions in src/evaluation/metrics.py)
 │   ├── prediction/
 │   │   └── predictor.py         # Real-time feature computation + inference
 │   └── api/
@@ -147,10 +169,10 @@ The pipeline is numbered 01–05. Run them in order.
 Loads StatsBomb JSON into DuckDB and writes event Parquets.
 
 ```bash
-# Full ETL including 12.8 GB of event files (slow but required for xG features)
+# Full ETL including the event files (several GB, slow; needed only for xG form features)
 .venv\Scripts\python scripts/01_etl_statsbomb.py
 
-# Fast mode: skip events, use only match-level data (Brier ~0.19)
+# Fast mode: skip events, use only match-level data (this is what the measured evaluation uses)
 .venv\Scripts\python scripts/01_etl_statsbomb.py --skip-events
 ```
 
@@ -173,13 +195,13 @@ Loads StatsBomb JSON into DuckDB and writes event Parquets.
 |---|---|
 | ELO | `elo_home_pre`, `elo_away_pre`, `elo_diff_pre` |
 | Rolling form | `form_pts_5_home`, `form_gf_10_away`, `form_xgf_5_home` |
-| xG (requires events) | `xg_home`, `xg_away`, `shots_on_target_home` |
+| xG of the match itself (requires events) | `xg_home`, `xg_away`, `shots_on_target_home` — **not model inputs** (same-match leakage); only used shifted inside rolling form |
 | Head-to-head | `h2h_home_wins`, `h2h_home_win_pct`, `h2h_total` |
 | Rest days | `days_rest_home`, `days_rest_away` |
 
 ### Step 3 — Train Models (~10 seconds)
 
-Temporal split: train ≤ 2022, validate 2023–2025.
+Sealed temporal split: base models on ≤ 2021, stacking meta-learner on 2022, metrics on 2023–2025 (`src/evaluation/split.py`).
 
 ```bash
 .venv\Scripts\python scripts/03_train_models.py
@@ -198,6 +220,16 @@ Temporal split: train ≤ 2022, validate 2023–2025.
 
 ```bash
 .venv\Scripts\python scripts/05_backtest.py
+```
+
+### Reference evaluation (sealed rule)
+
+Runs in GitHub Actions (`.github/workflows/evaluate.yml`) on every PR / push to `main`; it downloads the pinned StatsBomb commit (not stored in this repo), runs the tests and uploads the metrics artifact. Locally:
+
+```bash
+pip install -r requirements-eval.txt
+python -m pytest tests
+python scripts/07_sealed_evaluation.py --data-dir open-data/data --out results/
 ```
 
 ---
@@ -242,7 +274,7 @@ Predict using StatsBomb team IDs.
 
 #### `GET /predict/{fixture_id}`
 
-Predict a Sportmonks fixture. Fetches teams and odds automatically, computes EV against market.
+Predict a Sportmonks fixture (requires `SPORTMONKS_API_TOKEN`). The `expected_value` / `implied_market_probs` fields are a raw comparison with bookmaker odds, **out of scope and not evaluated**: they are not evidence of any betting edge. The example values below are illustrative, not real output.
 
 ```json
 {
@@ -267,7 +299,7 @@ All upcoming fixtures with predictions. Returns a list of prediction objects.
 - Initial rating: 1500 for all teams
 - K-factor: 40 (first 10 matches of a season), 20 (thereafter)
 - Home advantage: +100 ELO points in expected score calculation
-- Ratings computed sequentially, chronologically — no leakage
+- Ratings computed sequentially, chronologically; the pre-match rating is stored before the update (covered by `tests/test_no_leakage.py`)
 
 ### xG (Expected Goals)
 - Source: `shot.statsbomb_xg` field from StatsBomb event data
@@ -278,7 +310,7 @@ All upcoming fixtures with predictions. Returns a list of prediction objects.
 ### Rolling Form
 - Windows: last 5 and last 10 matches per team
 - Metrics: avg points, avg goals scored/conceded, avg xG
-- Uses `shift(1)` before the rolling window — no same-match leakage
+- Uses `shift(1)` before the rolling window, so only previous matches count (covered by `tests/test_no_leakage.py`)
 
 ### Ensemble Model
 ```
@@ -286,7 +318,7 @@ XGBoost  ─┐
            ├─► probabilities ─► LogisticRegression (meta) ─► final P(1X2)
 LightGBM ─┘
 ```
-Both base models calibrated with Isotonic Regression before stacking.
+Both base models calibrated with Isotonic Regression (5-fold, inside the training period) before stacking; the meta-learner is fitted on the 2022 validation split only. Measured out of sample it is worse than the ELO-logit (see above).
 
 ---
 
@@ -294,15 +326,16 @@ Both base models calibrated with Isotonic Regression before stacking.
 
 | Source | Coverage | Size |
 |---|---|---|
-| [StatsBomb Open Data](https://github.com/statsbomb/open-data) | 4,235 matches, 25+ competitions, 1958–2025 | 12.8 GB (events) |
+| [StatsBomb Open Data](https://github.com/statsbomb/open-data) | 3,961 matches with score at commit `4b73468` (1958–2025, heavily selected subsets) | match files only for the evaluation; events optional. Use subject to the StatsBomb public data licence (attribution, data not redistributed here) |
 | [Sportmonks API v3](https://www.sportmonks.com) | Live fixtures, odds, statistics | API (requires token) |
 
 ---
 
 ## Roadmap
 
-- [ ] Run full events ETL to enable real xG features (expected +2–3% accuracy gain)
-- [ ] Integrate Sportmonks historical odds for realistic ROI backtesting
+- [ ] Serve the adopted ELO-logit model from the API (the API still loads the ensemble)
+- [ ] Evaluate pre-match (shifted) xG form features under the sealed rule
+- [ ] Neutral-venue flag for tournaments
 - [ ] Add PPDA (Passes Allowed Per Defensive Action) as a pressing intensity feature
 - [ ] Add player-level features: key player absence impact via lineup data
 - [ ] SHAP explainability endpoint: `GET /explain/{fixture_id}`

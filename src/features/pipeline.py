@@ -7,8 +7,7 @@ import polars as pl
 from pathlib import Path
 from datetime import date
 
-from config import FEATURES_DIR, DB_PATH, TRAIN_CUTOFF_YEAR
-from src.data.db.duckdb import get_connection
+from config import FEATURES_DIR, TRAIN_CUTOFF_YEAR
 from src.features.elo import compute_elo_features
 from src.features.form import compute_form_features
 from src.features.h2h import compute_h2h_features
@@ -70,25 +69,55 @@ def _add_days_rest(df: pl.DataFrame) -> pl.DataFrame:
 
 
 def _add_season_features(df: pl.DataFrame) -> pl.DataFrame:
-    """Season progress (0..1) and days since season start."""
-    return df.with_columns([
+    """
+    Days since the first match of the same competition-season in the data.
+
+    StatsBomb's season_id is shared across competitions (e.g. 27 = 2015/2016
+    for every league), so the group is (competition_id, season_id). The
+    minimum date of the group is never after the match itself, so this does
+    not look into the future.
+
+    The former `season_progress` (match_week / max match_week of the season)
+    was removed: the max match_week comes from matches played later, i.e. it
+    leaked future information (docs/evaluacion-regla-sellada.md §2).
+    """
+    group = ["competition_id", "season_id"] if "competition_id" in df.columns else ["season_id"]
+    return df.with_columns(
         (
-            pl.col("match_week").cast(pl.Float64) /
-            pl.col("match_week").max().over("season_id").cast(pl.Float64)
-        ).fill_nan(0.5).fill_null(0.5).alias("season_progress"),
-        (
-            (pl.col("match_date") - pl.col("match_date").min().over("season_id"))
+            (pl.col("match_date") - pl.col("match_date").min().over(group))
             .dt.total_days()
             .fill_null(0)
         ).alias("days_since_season_start"),
-    ])
+    )
+
+
+def build_features(matches: pl.DataFrame, with_xg: bool = True) -> pl.DataFrame:
+    """
+    Pure feature pipeline on a DataFrame of completed matches (no I/O except
+    the optional xG event Parquets). Every feature uses only matches that
+    precede the one being described; see tests/test_no_leakage.py.
+    """
+    matches = matches.filter(
+        pl.col("home_score").is_not_null() & pl.col("away_score").is_not_null()
+    ).sort("match_date")
+    if with_xg:
+        matches = attach_xg_to_matches(matches)
+    matches = compute_elo_features(matches)
+    matches = compute_form_features(matches)
+    matches = compute_h2h_features(matches)
+    matches = _add_days_rest(matches)
+    matches = _add_season_features(matches)
+    matches = _add_target(matches)
+    return matches.sort("match_date")
 
 
 def build_training_set(output_path: Path | None = None) -> pl.DataFrame:
     """
-    Full feature pipeline. Returns the enriched DataFrame and optionally
+    Full feature pipeline from DuckDB. Returns the enriched DataFrame and
     writes it to Parquet.
     """
+    from src.data.db.duckdb import get_connection
+
     output_path = output_path or (FEATURES_DIR / "training_set.parquet")
 
     print("Loading matches from DuckDB...")
@@ -101,26 +130,8 @@ def build_training_set(output_path: Path | None = None) -> pl.DataFrame:
     con.close()
     print(f"  {len(matches):,} completed matches")
 
-    print("Attaching xG features...")
-    matches = attach_xg_to_matches(matches)
-
-    print("Computing ELO features...")
-    matches = compute_elo_features(matches)
-
-    print("Computing form features...")
-    matches = compute_form_features(matches)
-
-    print("Computing H2H features...")
-    matches = compute_h2h_features(matches)
-
-    print("Adding days rest...")
-    matches = _add_days_rest(matches)
-
-    print("Adding season features...")
-    matches = _add_season_features(matches)
-
-    print("Adding target label...")
-    matches = _add_target(matches)
+    print("Computing features (xG, ELO, form, H2H, rest, season, target)...")
+    matches = build_features(matches)
 
     print("Computing sample weights (time decay)...")
     # Use training cutoff date as reference so weights are fixed and reproducible
@@ -134,6 +145,15 @@ def build_training_set(output_path: Path | None = None) -> pl.DataFrame:
 
     return matches
 
+
+# Statistics of the match being predicted. They are only known after the
+# final whistle, so using them as features leaks the result. Kept as columns
+# (rolling form uses them shifted) but never as model inputs.
+LEAKY_SAME_MATCH_COLS = [
+    "xg_home", "xg_away",
+    "shots_home", "shots_away",
+    "shots_on_target_home", "shots_on_target_away",
+]
 
 FEATURE_COLS = [
     # ELO (static + momentum)
@@ -157,14 +177,10 @@ FEATURE_COLS = [
     "form_ewma_pts_l_home", "form_ewma_pts_l_away",
     "form_ewma_gf_l_home",  "form_ewma_ga_l_home",
     "form_ewma_gf_l_away",  "form_ewma_ga_l_away",
-    # xG and shots
-    "xg_home", "xg_away",
-    "shots_home", "shots_away",
-    "shots_on_target_home", "shots_on_target_away",
     # H2H
     "h2h_home_wins", "h2h_away_wins", "h2h_draws",
     "h2h_total", "h2h_home_win_pct",
-    # Rest and season context
+    # Rest and season context (season_progress removed: future leakage)
     "days_rest_home", "days_rest_away",
-    "season_progress", "days_since_season_start",
+    "days_since_season_start",
 ]

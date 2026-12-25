@@ -1,25 +1,37 @@
 """
-Model training with temporal cross-validation.
+Model training with a sealed temporal split (docs/evaluacion-regla-sellada.md).
 
-Split strategy: all matches up to TRAIN_CUTOFF_YEAR for training,
-everything after for validation. No random shuffle to prevent leakage.
+Split: train ≤ 2021-12-31 (base models), validation 2022 (stacking
+meta-learner only), test 2023-01-01 → 2025-12-31 (measurement only).
+No random shuffle across the split boundaries.
 """
 
+from datetime import date
 from pathlib import Path
 
 import polars as pl
 import numpy as np
 from sklearn.calibration import CalibratedClassifierCV
-from sklearn.preprocessing import LabelEncoder
 import xgboost as xgb
 import lightgbm as lgb
 import joblib
 
-from config import FEATURES_DIR, MODELS_DIR, TRAIN_CUTOFF_YEAR, RANDOM_SEED
+from config import FEATURES_DIR, MODELS_DIR, RANDOM_SEED
 from src.features.pipeline import FEATURE_COLS, TARGET_LABEL
+from src.features.time_decay import compute_sample_weights
+from src.evaluation.split import TRAIN_END, temporal_split
+
+
+def xy(df: pl.DataFrame, feature_cols: list[str]):
+    return df.select(feature_cols).fill_null(0).to_numpy(), df[TARGET_LABEL].to_numpy()
+
+
+def time_decay_weights(df: pl.DataFrame, reference: date) -> np.ndarray:
+    return compute_sample_weights(df["match_date"], reference_date=reference).to_numpy()
 
 
 def load_data():
+    """Return dict with train/val/test (X, y), feature columns and train weights."""
     path = FEATURES_DIR / "training_set.parquet"
     df = pl.read_parquet(path).sort("match_date")
 
@@ -28,26 +40,15 @@ def load_data():
     if missing:
         print(f"  Warning: {len(missing)} features not available: {sorted(missing)}")
 
-    cutoff = pl.date(TRAIN_CUTOFF_YEAR, 12, 31)
-    train = df.filter(pl.col("match_date") <= cutoff)
-    val = df.filter(pl.col("match_date") > cutoff)
+    train, val, test = temporal_split(df)
+    out = {"feature_cols": feature_cols}
+    for name, part in (("train", train), ("val", val), ("test", test)):
+        out[name] = xy(part, feature_cols)
+    out["w_train"] = time_decay_weights(train, TRAIN_END)
 
-    X_train = train.select(feature_cols).fill_null(0).to_numpy()
-    y_train = train[TARGET_LABEL].to_numpy()
-    X_val = val.select(feature_cols).fill_null(0).to_numpy()
-    y_val = val[TARGET_LABEL].to_numpy()
-
-    # sample_weight column added by time_decay step in pipeline
-    w_train = (
-        train["sample_weight"].to_numpy()
-        if "sample_weight" in train.columns
-        else np.ones(len(train))
-    )
-
-    print(f"  Train: {len(train):,} matches  |  Val: {len(val):,} matches")
+    print(f"  Train: {len(train):,}  |  Val: {len(val):,}  |  Test: {len(test):,}")
     print(f"  Features used: {len(feature_cols)}")
-    print(f"  Weight range: [{w_train.min():.4f}, {w_train.max():.4f}]  mean={w_train.mean():.4f}")
-    return X_train, y_train, X_val, y_val, feature_cols, w_train
+    return out
 
 
 def train_xgboost(X_train, y_train, sample_weight=None) -> CalibratedClassifierCV:

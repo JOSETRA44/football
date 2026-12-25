@@ -1,15 +1,12 @@
 """
-Backtesting on the validation set (post-2022 matches).
-
-Simulates Kelly Criterion betting strategy and computes ROI
-assuming flat market odds at 1/3 per outcome (no bookmaker odds available
-from StatsBomb — integrate Sportmonks historical odds for realistic sim).
+Out-of-sample check of the saved ensemble on the sealed test split
+(2023-01-01 → 2025-12-31). No betting / ROI simulation: out of scope.
 
 Usage:
-    .venv/Scripts/python scripts/05_backtest.py
+    python scripts/05_backtest.py
 """
 
-import sys, json
+import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
@@ -17,58 +14,41 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 import polars as pl
 import numpy as np
 
-from config import FEATURES_DIR, TRAIN_CUTOFF_YEAR
+from config import FEATURES_DIR
 from src.features.pipeline import FEATURE_COLS, TARGET_LABEL
 from src.models.ensemble import StackingEnsemble
-from src.models.evaluate import evaluate, simulate_roi
+from src.models.evaluate import evaluate
+from src.evaluation.split import temporal_split
 
 
 def main():
-    print("=== Backtesting ===")
+    print("=== Backtesting (sealed test split) ===")
 
     df = pl.read_parquet(FEATURES_DIR / "training_set.parquet").sort("match_date")
-    cutoff = pl.date(TRAIN_CUTOFF_YEAR, 12, 31)
-    val = df.filter(pl.col("match_date") > cutoff)
+    _, _, test = temporal_split(df)
 
-    feature_cols = [c for c in FEATURE_COLS if c in val.columns]
-    X_val = val.select(feature_cols).fill_null(0).to_numpy()
-    y_val = val[TARGET_LABEL].to_numpy()
+    ensemble, feature_cols = StackingEnsemble.load()
+    X = test.select(feature_cols).fill_null(0).to_numpy()
+    y = test[TARGET_LABEL].to_numpy()
+    y_prob = ensemble.predict_proba(X)
 
-    ensemble, _ = StackingEnsemble.load()
-    y_prob = ensemble.predict_proba(X_val)
+    print(f"\nTest period: {test['match_date'].min()} to {test['match_date'].max()}")
+    evaluate(y, y_prob, "Ensemble (test)")
 
-    print(f"\nValidation period: {val['match_date'].min()} to {val['match_date'].max()}")
-    print(f"Matches: {len(val):,}")
-
-    metrics = evaluate(y_val, y_prob, "Ensemble (out-of-sample)")
-
-    # Result breakdown
-    result_counts = val[TARGET_LABEL].value_counts().sort(TARGET_LABEL)
-    print("\nResult distribution (validation):")
-    for row in result_counts.iter_rows(named=True):
+    print("\nResult distribution (test):")
+    for row in test[TARGET_LABEL].value_counts().sort(TARGET_LABEL).iter_rows(named=True):
         label = ["Home win", "Draw", "Away win"][row[TARGET_LABEL]]
-        pct = row["count"] / len(val) * 100
-        print(f"  {label}: {row['count']:>4}  ({pct:.1f}%)")
+        print(f"  {label}: {row['count']:>4}  ({row['count'] / len(test) * 100:.1f}%)")
 
-    # Flat market baseline (1/3 per outcome)
-    print("\n--- Flat market (1/3 odds) simulation ---")
-    simulate_roi(y_val, y_prob, kelly_fraction=0.25)
-
-    # Per-competition breakdown
-    if "competition_name" in val.columns:
-        print("\n--- Per-competition accuracy ---")
-        for comp in val["competition_name"].unique().to_list():
-            sub = val.filter(pl.col("competition_name") == comp)
-            if len(sub) < 10:
+    if "competition_name" in test.columns:
+        print("\n--- Per-competition accuracy (descriptive) ---")
+        comps = test["competition_name"].to_numpy()
+        for comp in sorted(set(comps)):
+            m = comps == comp
+            if m.sum() < 10:
                 continue
-            feat_sub = [c for c in FEATURE_COLS if c in sub.columns]
-            X_sub = sub.select(feat_sub).fill_null(0).to_numpy()
-            y_sub = sub[TARGET_LABEL].to_numpy()
-            y_sub_prob = ensemble.predict_proba(X_sub)
-            acc = (np.argmax(y_sub_prob, axis=1) == y_sub).mean()
-            print(f"  {comp:<35} {len(sub):>4} matches  acc={acc:.3f}")
-
-    print("\nBacktest complete.")
+            acc = (np.argmax(y_prob[m], axis=1) == y[m]).mean()
+            print(f"  {comp:<35} {m.sum():>4} matches  acc={acc:.3f}")
 
 
 if __name__ == "__main__":
