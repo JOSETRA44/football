@@ -60,3 +60,54 @@ jobs:
           name: sealed-evaluation-results
           path: results/
           retention-days: 90
+
+  serving-parity:
+    # The API predictor must return the probabilities the sealed evaluation measured (C1 ELO-logit).
+    needs: sealed-evaluation
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements-eval.txt
+      - run: pip install -r requirements-eval.txt
+      - name: Download StatsBomb open-data (match level only, pinned commit; not committed)
+        run: |
+          git init -q open-data
+          cd open-data
+          git remote add origin https://github.com/statsbomb/open-data.git
+          git config core.sparseCheckout true
+          printf 'data/competitions.json\ndata/matches/\nLICENSE.pdf\n' > .git/info/sparse-checkout
+          git fetch -q --depth 1 --filter=blob:none origin "$OPEN_DATA_COMMIT"
+          git checkout -q FETCH_HEAD
+      - uses: actions/download-artifact@v4
+        with:
+          name: sealed-evaluation-results
+          path: results
+      - name: Parity of the served model vs the reference sealed run and this run
+        run: |
+          python scripts/08_serving_parity.py --data-dir open-data/data \
+            --model models/elo_logit_sealed.json \
+            --reference tests/fixtures/sealed_run_51736293611_c1_test_predictions.csv \
+            --reference results/test_predictions.csv \
+            --out parity
+          cat parity/parity.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Exported model of this run equals the committed served model
+        run: |
+          python - <<'PY'
+          import json
+          a = json.load(open("models/elo_logit_sealed.json")); b = json.load(open("results/elo_logit_model.json"))
+          d = max(abs(x - y) for k in ("coef", "intercept") for x, y in zip(a[k], b[k]))
+          d = max(d, abs(a["mu"] - b["mu"]), abs(a["sd"] - b["sd"]))
+          print("max |param diff| committed vs this run:", d)
+          assert d <= 1e-9
+          PY
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: serving-parity
+          path: parity/
+          retention-days: 90

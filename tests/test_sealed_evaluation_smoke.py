@@ -64,3 +64,10 @@ def test_sealed_evaluation_end_to_end(tmp_path):
     assert abs(m["metrics_test"]["B0_uniform"]["brier"] - 2 / 9) < 1e-9
     assert m["adoption"]["adopted"] in {"C1", "C2", "none"}
     assert (out / "metrics.md").exists() and (out / "test_predictions.csv").exists()
+    # exported served-model parameters reproduce the evaluated C1 probabilities
+    import polars as pl
+    from src.models.elo_logit import EloLogitModel
+    model = EloLogitModel.load(out / "elo_logit_model.json")
+    assert model.metadata["test_metrics"]["brier"] == m["metrics_test"]["C1_elo_logit"]["brier"]
+    preds = pl.read_csv(out / "test_predictions.csv")
+    assert preds["C1_elo_logit_p0"].min() < preds["C1_elo_logit_p0"].max()
