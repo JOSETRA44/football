@@ -22,13 +22,13 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 
 import numpy as np
 import polars as pl
-from sklearn.linear_model import LogisticRegression
 
 from config import RANDOM_SEED
 from src.data.statsbomb.loader import load_matches
 from src.features.pipeline import FEATURE_COLS, TARGET_LABEL, build_features
 from src.models.train import train_xgboost, train_lightgbm, xy, time_decay_weights
 from src.models.ensemble import StackingEnsemble
+from src.models.elo_logit import EloLogitModel
 from src.evaluation import metrics as M
 from src.evaluation.split import (
     TRAIN_END, VAL_START, VAL_END, TEST_START, TEST_END, canonical_sort, temporal_split,
@@ -68,14 +68,6 @@ def class_freq(y: np.ndarray) -> np.ndarray:
     return np.bincount(y, minlength=3) / len(y)
 
 
-def fit_elo_logit(df_fit: pl.DataFrame):
-    x = df_fit["elo_diff_pre"].to_numpy().astype(float)
-    mu, sd = x.mean(), x.std() or 1.0
-    lr = LogisticRegression(max_iter=1000, random_state=RANDOM_SEED)
-    lr.fit(((x - mu) / sd).reshape(-1, 1), df_fit[TARGET_LABEL].to_numpy())
-    return lambda d: lr.predict_proba(((d["elo_diff_pre"].to_numpy() - mu) / sd).reshape(-1, 1))
-
-
 def fmt(x: float) -> str:
     return f"{x:.4f}"
 
@@ -112,7 +104,12 @@ def main():
     freq = class_freq(fit_all[TARGET_LABEL].to_numpy())
     probs["B1_naive_freq"] = np.tile(freq, (n_te, 1))
     # C1
-    probs["C1_elo_logit"] = fit_elo_logit(fit_all)(test)
+    # Same class the API serves (src/prediction/predictor.py); parameters exported below.
+    c1 = EloLogitModel.fit(fit_all, TARGET_LABEL, metadata={
+        "fit_period": f"<= {VAL_END}", "n_fit": len(fit_all),
+        "open_data_commit": args.open_data_commit, "run_url": args.run_url,
+        "rule": "docs/evaluacion-regla-sellada.md"})
+    probs["C1_elo_logit"] = c1.predict_proba(test)
     # C2: bases on train, meta on val
     Xtr, ytr = xy(train, FEATURE_COLS)
     Xva, yva = xy(val, FEATURE_COLS)
@@ -192,6 +189,11 @@ def main():
         "env": {"python": platform.python_version(), "seed": RANDOM_SEED, "run_url": args.run_url},
     }
     (args.out / "metrics.json").write_text(json.dumps(out, indent=2))
+    c1r = results["C1_elo_logit"]
+    c1.metadata["test_metrics"] = {
+        "period": f"{TEST_START} -> {test['match_date'].max()}", "n": n_te,
+        "brier": c1r["brier"], "log_loss": c1r["log_loss"], "accuracy": c1r["accuracy"]}
+    c1.save(args.out / "elo_logit_model.json")
 
     pred = test.select(["match_id", "match_date", "competition_name", "season_name",
                         "home_team_name", "away_team_name", "home_score", "away_score", TARGET_LABEL])
