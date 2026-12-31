@@ -6,7 +6,7 @@ cambios después (lo verifica el workflow; SHA-256 `ff2f5624…c8f2`).
 
 Corrida: <https://github.com/JOSETRA44/football/actions/runs/53021154919>
 (artefacto `walkforward-experiment`: `walkforward.json`, `walkforward.md`).
-Código medido: commit `cedc9af`. Las corridas posteriores de esta rama solo añaden documentación y se comprueba que dan las mismas cifras.
+Código medido: commit `cedc9af`. Las corridas posteriores de esta rama solo añaden documentación y se comprobó que la corrida 53021797016 da las mismas tablas a 4 decimales y el mismo veredicto (diferencias ≤ 1,2e-16, ruido de coma flotante entre runners).
 
 ## Datos
 
