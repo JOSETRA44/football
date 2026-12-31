@@ -1,0 +1,60 @@
+name: walkforward-experiment
+
+# Walk-forward experiment of ELO / feature variants on pre-2023 data only
+# (docs/experimento-walkforward-regla.md). Does not read the sealed test set
+# and does not change the served model.
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  OPEN_DATA_COMMIT: 4b73468fc5b0f1950f9f66fada70ad3a4f9327cb
+  RULE_SEALED_AT: 972174eb8fec3cb8428de273e097f6d687842565
+
+jobs:
+  walkforward:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Rule unchanged since it was sealed (before any measurement)
+        run: |
+          git diff --exit-code "$RULE_SEALED_AT" -- docs/experimento-walkforward-regla.md
+          git log --format='%H %an %ad %s' -- docs/experimento-walkforward-regla.md
+          sha256sum docs/experimento-walkforward-regla.md
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements-eval.txt
+      - run: pip install -r requirements-eval.txt
+      - run: python -m pytest -v tests/test_walkforward.py tests/test_no_leakage.py
+      - name: Download StatsBomb open-data (match level only, pinned commit; not committed)
+        run: |
+          git init -q open-data
+          cd open-data
+          git remote add origin https://github.com/statsbomb/open-data.git
+          git config core.sparseCheckout true
+          printf 'data/competitions.json\ndata/matches/\nLICENSE.pdf\n' > .git/info/sparse-checkout
+          git fetch -q --depth 1 --filter=blob:none origin "$OPEN_DATA_COMMIT"
+          git checkout -q FETCH_HEAD
+      - name: Run walk-forward experiment
+        run: |
+          python scripts/09_walkforward_experiment.py --data-dir open-data/data --out walkforward \
+            --open-data-commit "$OPEN_DATA_COMMIT" \
+            --run-url "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          cat walkforward/walkforward.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Served model untouched by this branch
+        run: git diff --exit-code origin/main -- models/elo_logit_sealed.json src/api src/prediction src/models/elo_logit.py
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: walkforward-experiment
+          path: walkforward/
+          retention-days: 90
