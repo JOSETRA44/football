@@ -6,7 +6,7 @@ cambios después (lo verifica el workflow; SHA-256 `ff2f5624…c8f2`).
 
 Corrida: <https://github.com/JOSETRA44/football/actions/runs/53021154919>
 (artefacto `walkforward-experiment`: `walkforward.json`, `walkforward.md`).
-Código medido: commit `60a4f6c`. Es la única corrida con datos reales.
+Código medido: commit `cedc9af`. Es la única corrida con datos reales.
 
 ## Datos
 
