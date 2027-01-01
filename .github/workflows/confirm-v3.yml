@@ -1,10 +1,19 @@
 name: confirm-v3
 
 # Single confirmatory measurement of V3 on the sealed test set
-# (docs/confirmacion-v3-regla.md). Manual trigger only: one measurement run.
+# (docs/confirmacion-v3-regla.md). One measurement run: it triggers only on a
+# push to this branch that changes the measurement code or this workflow
+# (later documentation-only commits do not re-measure). An infrastructure
+# failure is relaunched with `gh run rerun` on the same commit, unchanged.
+# (workflow_dispatch is not usable: the file is not on the default branch.)
 
 on:
-  workflow_dispatch:
+  push:
+    branches: [confirm/v3-test-sellado]
+    paths:
+      - .github/workflows/confirm-v3.yml
+      - scripts/10_confirm_v3.py
+      - src/experiments/confirm_v3.py
 
 permissions:
   contents: read
