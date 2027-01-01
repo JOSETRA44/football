@@ -1,0 +1,58 @@
+name: confirm-v3
+
+# Single confirmatory measurement of V3 on the sealed test set
+# (docs/confirmacion-v3-regla.md). Manual trigger only: one measurement run.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  OPEN_DATA_COMMIT: 4b73468fc5b0f1950f9f66fada70ad3a4f9327cb
+  RULE_SEALED_AT: 75e5674132de579d47ce4bbe3c903e69939ef8b1
+
+jobs:
+  confirm-v3:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Criterion unchanged since it was sealed (before any measurement)
+        run: |
+          git diff --exit-code "$RULE_SEALED_AT" -- docs/confirmacion-v3-regla.md
+          git log --format='%H %an <%ae> %ad %s' -- docs/confirmacion-v3-regla.md
+          sha256sum docs/confirmacion-v3-regla.md
+      - name: Served model and API untouched
+        run: git diff --exit-code origin/main -- models/elo_logit_sealed.json src/api src/prediction src/models/elo_logit.py
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements-eval.txt
+      - run: pip install -r requirements-eval.txt
+      - run: python -m pytest -v tests/test_confirm_v3.py tests/test_no_leakage.py tests/test_walkforward.py
+      - name: Download StatsBomb open-data (match level only, pinned commit; not committed)
+        run: |
+          git init -q open-data
+          cd open-data
+          git remote add origin https://github.com/statsbomb/open-data.git
+          git config core.sparseCheckout true
+          printf 'data/competitions.json\ndata/matches/\nLICENSE.pdf\n' > .git/info/sparse-checkout
+          git fetch -q --depth 1 --filter=blob:none origin "$OPEN_DATA_COMMIT"
+          git checkout -q FETCH_HEAD
+      - name: Measure V3 once on the sealed test set
+        run: |
+          python scripts/10_confirm_v3.py --data-dir open-data/data --out confirm_v3 \
+            --open-data-commit "$OPEN_DATA_COMMIT" \
+            --run-url "${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          cat confirm_v3/confirm_v3.md >> "$GITHUB_STEP_SUMMARY"
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: confirm-v3
+          path: confirm_v3/
+          retention-days: 90
